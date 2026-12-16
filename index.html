@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Treinador por câmera</title>
-<meta name="claude:search" content="Treinador pessoal por câmera para academia: o celular filma o exercício e a página conta repetições, mede o tempo de descida e subida, confere amplitude e postura e estima a carga pelas anilhas. Funciona com agachamento, V-Squat, leg press, cadeira extensora, abdução de quadril e levantamento terra, e guarda o histórico das séries. Lembra um app de personal trainer com análise de movimento.">
+<meta name="claude:search" content="Treinador pessoal por câmera para academia: o celular filma o exercício e a página conta repetições, mede o tempo de descida e subida, confere amplitude e postura e estima a carga pelas anilhas. Reconhece o exercício pelo movimento e aprende exercícios novos. Funciona com agachamento, V-Squat, leg press, cadeira extensora, abdução de quadril e levantamento terra, e guarda o histórico das séries. Lembra um app de personal trainer com análise de movimento.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -107,9 +107,18 @@ th{color:var(--mute);font-weight:500}
 <button class="pri" id="bLive" disabled>Ao vivo</button>
 <button class="sec" id="bRec" disabled>Gravar série</button>
 <button class="ghost" id="bStop" hidden>Encerrar série</button>
+<button class="ghost" id="bCam" hidden>Trocar câmera</button>
 <button class="ghost" id="bPhoto">Foto das anilhas</button>
+<button class="ghost" id="bTeach">Ensinar exercício</button>
 <select id="exSel" aria-label="Exercício"></select>
 </div>
+ <div id="teachBox" hidden style="max-width:560px;margin:12px auto 0;background:#ffffff14;border-radius:12px;padding:12px;color:#fff">
+<label for="tName" style="display:block;font-weight:600;margin-bottom:6px">Nome do exercício novo (opcional)</label>
+<input id="tName" type="text" placeholder="Ex.: Cadeira flexora" style="width:100%;font:16px Inter,sans-serif;min-height:44px;border-radius:10px;border:0;padding:0 12px">
+<p style="margin:8px 0;font-size:14px;color:var(--lime)">Posicione o celular como vai usar sempre e faça 3 a 5 repetições completas. O app descobre qual articulação trabalha, a amplitude e o sentido do movimento.</p>
+<div class="ctl" style="margin-top:0"><button class="pri" id="tLive">Aprender ao vivo</button><button class="sec" id="tRec">Aprender por vídeo</button><button class="ghost" id="tCancel">Cancelar</button></div>
+</div>
+ <p id="camInfo" style="text-align:center;color:var(--lime);font-size:13px;margin:8px 0 0"></p>
 <input type="file" id="fVid" accept="video/*" capture="user">
 <input type="file" id="fImg" accept="image/*" capture="environment">
 </div></div>
@@ -126,6 +135,12 @@ th{color:var(--mute);font-weight:500}
 </div>
 <div class="bars" id="bars"></div>
 <ul class="alerts" id="alerts"></ul>
+</section>
+
+<section>
+<h2>Exercícios aprendidos</h2>
+<ul class="alerts" id="custList"></ul>
+<p class="note">No modo Automático, o app reconhece pelo movimento: abdução, extensora, leg press, terra e agachamento (V-Squat ou livre, que pela pose são iguais: ele usa o último que você fez, e dentro do Claude a foto do aparelho desempata). Os exercícios aprendidos entram nessa comparação.</p>
 </section>
 
 <section>
@@ -149,7 +164,7 @@ th{color:var(--mute);font-weight:500}
 <div class="tips">
 <div><h3>De lado, ou de frente na abdução</h3><p>Agachamentos, leg press, extensora e terra: câmera de perfil, perpendicular ao movimento. Abdução de quadril: câmera de frente, centralizada, porque a abertura das coxas só aparece de frente.</p></div>
 <div><h3>No chão, pouco inclinado</h3><p>Com o suporte no piso, incline o celular só o bastante para pegar da cabeça aos pés. Quanto mais inclinado, mais os ângulos se deformam.</p></div>
-<div><h3>Câmera frontal</h3><p>A imagem aparece espelhada para você conferir o enquadramento. A contagem e os ângulos não mudam com o espelho.</p></div>
+<div><h3>Câmera frontal, campo máximo</h3><p>A imagem aparece espelhada para você conferir o enquadramento. O app pede o sensor inteiro (formato 4:3, sem o corte do 16:9) e o zoom mínimo. "Trocar câmera" passa pelas lentes que o navegador libera, e a grande-angular traseira pode aparecer entre elas.</p></div>
 <div><h3>Anilhas à vista</h3><p>Para a carga, deixe as anilhas de um lado viradas para a câmera, com o número legível. Em máquinas de placas, fotografe a pilha com o pino. Uma foto de perto é bem mais precisa do que um quadro do vídeo.</p></div>
 </div>
 <p class="note">Os limites de amplitude e postura são referências gerais, não prescrição. A estimativa de carga pela imagem pode errar: confira o total antes de salvar a série.</p>
@@ -169,9 +184,16 @@ const EX={
  terra:{n:'Levantamento terra',j:'hip',inv:true,peak:165,peakTxt:'quadril travado em cima',base:20,hips:true},
  abd:{n:'Abdução de quadril',j:'abd',inv:true,peak:40,peakTxt:'abertura das coxas',base:0,minRg:12,front:true}
 };
-let exKey='vsquat';
-$('exSel').innerHTML=Object.entries(EX).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
-$('exSel').onchange=e=>{setEx(e.target.value,true)};
+const BUILTIN=Object.keys(EX);
+const JN={knee:'joelho',hip:'quadril',abd:'abertura das coxas',elbow:'cotovelo',shoulder:'ombro'};
+let exKey='vsquat',auto=true,autoLocked=false,teach=null,custom=[];
+try{custom=JSON.parse(localStorage.getItem('tp_custom')||'[]')}catch(e){}
+function loadCustom(){for(const k of Object.keys(EX))if(!BUILTIN.includes(k))delete EX[k];
+ for(const c of custom)EX[c.id]={n:c.n,j:c.j,inv:c.inv,swap:c.swap,peak:c.peak,peakTxt:'amplitude aprendida de '+(JN[c.j]||c.j),minRg:c.j==='abd'?12:20,front:c.front,qk:c.qk,base:0,custom:true,sig:c.sig};
+ $('exSel').innerHTML='<option value="auto">Automático (reconhece pelo movimento)</option>'+Object.entries(EX).map(([k,v])=>`<option value="${esc(k)}">${esc(v.n)}</option>`).join('');
+ $('exSel').value=auto?'auto':exKey;renderCustom()}
+function saveCustom(){try{localStorage.setItem('tp_custom',JSON.stringify(custom))}catch(e){}if(db&&uid)db.doc(`data/users/${uid}/_custom`).set({list:custom}).catch(()=>{})}
+$('exSel').onchange=e=>{const v=e.target.value;if(v==='auto'){auto=true;autoLocked=false;$('exName').textContent='Reconhecendo…'}else{auto=false;setEx(v,true)}};
 
 const cv=$('cv'),ctx=cv.getContext('2d'),vid=$('vid');
 let pose=null,mode=null,stream=null,series=[],tsOff=0,lastTs=-1,running=false,mirror=true;
@@ -179,8 +201,8 @@ let load={total:null,detail:'',src:null},frameShot=null,lastRepCount=0,idleSince
 let audio=null,lastA=null;
 
 const st=t=>$('status').textContent=t;
-function setEx(k,manual){exKey=k;$('exSel').value=k;$('exName').textContent=EX[k].n;
- $('fRomL').textContent=EX[k].j==='abd'?'maior abertura das coxas':EX[k].j==='hip'?'maior extensão do quadril':(EX[k].inv?'maior extensão do joelho':'menor ângulo do joelho');
+function setEx(k,manual){if(!EX[k])k='vsquat';exKey=k;$('exSel').value=auto?'auto':k;$('exName').textContent=EX[k].n+(auto&&!manual?' (auto)':'');
+ const c=EX[k];$('fRomL').textContent=c.custom?('amplitude do '+(JN[c.j]||c.j)):c.j==='abd'?'maior abertura das coxas':c.j==='hip'?'maior extensão do quadril':(c.inv?'maior extensão do joelho':'menor ângulo do joelho');
  if(manual&&load.total==null&&EX[k].base){}
  refresh(true)}
 
@@ -197,13 +219,17 @@ function frameMetrics(lm,w,h){
   heel:(ft[1]-he[1])/(Math.hypot(kn[0]-an[0],kn[1]-an[1])||1),q,side:s,
   abd:(()=>{const P=i=>[lm[i].x*w,lm[i].y*h],a=P(23),b=P(25),c=P(24),d=P(26),v1=[b[0]-a[0],b[1]-a[1]],v2=[d[0]-c[0],d[1]-c[1]];
    return Math.acos(Math.max(-1,Math.min(1,(v1[0]*v2[0]+v1[1]*v2[1])/(Math.hypot(...v1)*Math.hypot(...v2)||1))))*180/Math.PI})(),
-  qf:Math.min(lm[23].visibility||0,lm[24].visibility||0,lm[25].visibility||0,lm[26].visibility||0)}
+  qf:Math.min(lm[23].visibility||0,lm[24].visibility||0,lm[25].visibility||0,lm[26].visibility||0),
+  ...(()=>{const U=s==='l'?[11,13,15,23]:[12,14,16,24],P=i=>[lm[i].x*w,lm[i].y*h];const [S,E,W,H]=U.map(P);
+   const tl=Math.hypot(sh[0]-hp[0],sh[1]-hp[1])||1,thl=Math.hypot(hp[0]-kn[0],hp[1]-kn[1])||1;
+   return{elbow:ang(S,E,W),shoulder:ang(H,S,E),qu:Math.min(...U.slice(0,3).map(i=>lm[i].visibility||0)),
+    front:Math.abs(lm[11].x-lm[12].x)*w/tl,hipY:hp[1]/thl,hipAboveKnee:(kn[1]-hp[1])/thl,ankY:an[1]/thl,ankX:an[0]/thl}})()}
 }
 
 // ---------- detecção de repetições (pura, roda sobre a série inteira) ----------
 function pct(a,p){const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(p*(s.length-1)))]}
 function analyze(ser,k){
- const cfg=EX[k],key=cfg.j,pts=ser.filter(p=>(cfg.front?p.qf:p.q)>0.4),M=p=>cfg.inv?180-p[key]:p[key];
+ const cfg=EX[k],key=cfg.j,qk=cfg.qk||(cfg.front?'qf':'q'),pts=ser.filter(p=>p[qk]>0.4),M=p=>cfg.inv?180-p[key]:p[key];
  const out={reps:[],partial:0,flags:[]};if(pts.length<15)return out;
  const sm=[];let e=null;for(const p of pts){e=e==null?M(p):e+0.45*(M(p)-e);sm.push({...p,a:e})}
  const vals=sm.map(p=>p.a),hi=pct(vals,.92),lo=pct(vals,.06),rg=hi-lo;if(rg<(cfg.minRg||25))return out;
@@ -226,7 +252,7 @@ function analyze(ser,k){
     let hipsFirst=false;if(cfg.hips){const m=s0+Math.max(1,Math.round((f-s0)*.35));if(m<sm.length){const dk=sm[m].knee-sm[s0].knee,dh=sm[m].hip-sm[s0].hip;hipsFirst=dk>18&&dh<dk*.4}}
     const win=sm.slice(f,l+1).map(p=>p[key]),peak=cfg.inv?Math.max(...win):Math.min(...win);
     const d1=tb-t0,d2=t1-tc;// d1: fase em que a métrica cai; inv troca excêntrica/concêntrica
-    out.reps.push({ecc:cfg.inv?d2:d1,pause:tc-tb,con:cfg.inv?d1:d2,min:peak,peak,max:maxA,lean,heel,hipsFirst,tEnd:t1});
+    const sw=cfg.swap??cfg.inv;out.reps.push({ecc:sw?d2:d1,pause:tc-tb,con:sw?d1:d2,min:peak,peak,max:maxA,lean,heel,hipsFirst,tEnd:t1});
     state='top';lastTop=i;minA=1e9}}
  }
  let ph=state==='top'?'':(state==='down'?'down':(sm[sm.length-1].a>minA+6?'up':'down'));if(cfg.inv&&ph)ph=ph==='down'?'up':'down';out.phase=ph;
@@ -241,7 +267,9 @@ function analyze(ser,k){
  if(cfg.depth){const shallow=r.filter(x=>x.min>cfg.depth+12).length;
   if(shallow)F(true,`${shallow} de ${r.length} repetições ficaram acima da meta de profundidade (joelho a ~${cfg.depth}°). Menor ângulo da série: ${Math.round(out.minAng)}°.`);
   else F(false,`Profundidade boa em todas as repetições (joelho chegou a ${Math.round(out.minAng)}°).`)}
- if(cfg.inv){const sh=r.filter(x=>x.peak<cfg.peak).length;
+ if(cfg.custom&&!cfg.inv&&cfg.peak){const sh=r.filter(x=>x.peak>cfg.peak).length;
+  if(sh)F(true,`${sh} de ${r.length} repetições com amplitude menor que a aprendida.`);else F(false,'Amplitude igual à aprendida em todas as repetições.')}
+ if(cfg.inv&&cfg.peak){const sh=r.filter(x=>x.peak<cfg.peak).length;
   if(sh)F(true,`${sh} de ${r.length} repetições sem ${cfg.peakTxt} (meta ~${cfg.peak}°; melhor: ${Math.round(out.best)}°).`);else F(false,`Amplitude completa em todas as repetições (${cfg.peakTxt}: ${Math.round(out.best)}°).`)}
  if(cfg.hips){const bad=r.filter(x=>x.hipsFirst).length;if(bad)F(true,`Em ${bad} repetição(ões) o quadril subiu antes do tronco. Empurre o chão e suba ombro e quadril juntos.`)}
  if(cfg.hyper&&r.some(x=>x.max>176))F(true,'Joelho chegando a travar estendido no alto. Pare um pouco antes da extensão total.');
@@ -253,6 +281,40 @@ function analyze(ser,k){
  if(out.partial)F(true,`${out.partial} meia(s) repetição(ões) não contada(s).`);
  return out;
 }
+
+// ---------- reconhecimento do exercício ----------
+const JOINTS=['knee','hip','abd','elbow','shoulder'],JQ={knee:'q',hip:'q',abd:'qf',elbow:'qu',shoulder:'qu'};
+const med=a=>a.length?pct(a,.5):0;
+function features(ser){
+ const r={};for(const j of JOINTS){const v=ser.filter(p=>p[JQ[j]]>.4).map(p=>p[j]);r[j]=v.length>20?pct(v,.95)-pct(v,.05):0}
+ const good=ser.filter(p=>p.q>.3||p.qu>.3),hy=good.map(p=>p.hipY);
+ const f={r,front:med(good.map(p=>p.front)),lean:med(good.map(p=>p.lean)),hipTravel:hy.length>20?pct(hy,.95)-pct(hy,.05):0,hipAboveKnee:med(good.map(p=>p.hipAboveKnee))};
+ const w=j=>j==='abd'?r[j]*2:r[j];f.dom=JOINTS.reduce((a,b)=>w(b)>w(a)?b:a);f.domR=r[f.dom];
+ const mx=Math.max(...JOINTS.map(w))||1;f.sig=[...JOINTS.map(j=>w(j)/mx),f.front>.5?1:0,Math.min(f.lean,90)/90,Math.min(f.hipTravel,1)];
+ return f}
+function cycled(ser,j){const q=JQ[j],v=ser.filter(p=>p[q]>.4);if(v.length<30)return false;
+ const vals=v.map(p=>p[j]),lo=pct(vals,.05),hi=pct(vals,.95),rg=hi-lo,st=med(vals.slice(0,10)),en=med(vals.slice(-8));
+ return rg>=(j==='abd'?12:22)&&Math.abs(en-st)<rg*.35}
+let squatPref='vsquat';try{squatPref=localStorage.getItem('tp_squat')||'vsquat'}catch(e){}
+function classify(ser){
+ const f=features(ser);if(!cycled(ser,f.dom))return null;
+ let best=null,bd=.45;for(const c of custom){if(!c.sig)continue;const d=Math.hypot(...c.sig.map((x,i)=>x-f.sig[i]));if(d<bd){bd=d;best=c.id}}
+ if(best)return best;
+ if(f.front>.5&&f.r.abd>=12&&f.r.abd*2>=f.r.knee)return'abd';
+ if(f.dom==='knee'||f.dom==='hip'){
+  if(f.hipTravel>.35)return f.r.hip>1.4*f.r.knee?'terra':squatPref;
+  if(f.dom==='hip')return f.hipTravel>.2?'terra':null;
+  return f.lean>35?'legpress':'ext'}
+ return null}
+function learn(ser,n){
+ const f=features(ser),j=f.dom;if(f.domR<(j==='abd'?12:20)||!cycled(ser,j))return null;
+ const q=JQ[j],vals=ser.filter(p=>p[q]>.4).map(p=>p[j]),lo=pct(vals,.05),hi=pct(vals,.95),rg=hi-lo,st=med(vals.slice(0,10));
+ const inv=!(st>=lo+.6*rg);
+ const c={id:'c'+Date.now(),n:n||('Exercício '+(custom.length+1)),j,inv,swap:true,front:j==='abd'||f.front>.5,qk:q,sig:f.sig,peak:null};
+ EX._tmp={n:c.n,j,inv,swap:true,qk:q,minRg:j==='abd'?12:20,front:c.front};
+ const a=analyze(ser,'_tmp');delete EX._tmp;if(a.reps.length<2)return null;
+ const pk=a.reps.reduce((s,x)=>s+x.peak,0)/a.reps.length;c.peak=Math.round(inv?pk-.15*rg:pk+.15*rg);c.reps=a.reps.length;
+ return c}
 
 // ---------- desenho ----------
 const BONES=[[11,12],[11,23],[12,24],[23,24],[23,25],[25,27],[27,29],[29,31],[27,31],[24,26],[26,28],[28,30],[30,32],[28,32],[11,13],[13,15],[12,14],[14,16]];
@@ -290,6 +352,8 @@ function tick(){
 
 
 function refresh(force){
+ if(auto&&!autoLocked&&!teach&&series.length>45&&series.length%10===0){const c=classify(series);if(c){autoLocked=true;setEx(c);say(EX[c].n)}}
+ if(teach&&mode==='live'&&series.length%30===0){const c=learn(series,teach.n);if(c&&c.reps>=3){finishSet();return}}
  const a=analyze(series,exKey);lastA=a;
  const n=a.reps.length;$('reps').textContent=n;$('fReps').textContent=n;
  $('phase').textContent=a.phase==='down'?'Excêntrica':a.phase==='up'?'Concêntrica':'';$('phase').className='phase'+(a.phase==='up'?' up':'');
@@ -311,14 +375,28 @@ function say(t){try{if(audio){const o=audio.createOscillator(),g=audio.createGai
  try{const u=new SpeechSynthesisUtterance(t);u.lang='pt-BR';u.rate=1.1;speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
 function unlockAudio(){try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume()}catch(e){}try{speechSynthesis.speak(new SpeechSynthesisUtterance(''))}catch(e){}}
 
-function resetSet(){series=[];lastRepCount=0;frameShot=null;tsOff=lastTs+1000;setStartWall=Date.now();idleSince=performance.now();
+function resetSet(){if(auto){autoLocked=false;$('exName').textContent='Reconhecendo…'}series=[];lastRepCount=0;frameShot=null;tsOff=lastTs+1000;setStartWall=Date.now();idleSince=performance.now();
  load={total:null,detail:'',src:null};showLoad();refresh(true);$('setTitle').textContent='Série atual'}
 
 // ---------- modos ----------
+let camId=null;try{camId=localStorage.getItem('tp_cam')}catch(e){}
+async function openCam(id){stopStream();
+ // 4:3 usa o sensor inteiro (16:9 corta em cima e embaixo); resizeMode none evita recorte; zoom no mínimo
+ const v={width:{ideal:1920},height:{ideal:1440},aspectRatio:{ideal:4/3},resizeMode:'none',frameRate:{ideal:30}};
+ if(id)v.deviceId={exact:id};else v.facingMode='user';
+ try{stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false})}catch(e){if(!id)throw e;delete v.deviceId;v.facingMode='user';stream=await navigator.mediaDevices.getUserMedia({video:v,audio:false})}
+ const tr=stream.getVideoTracks()[0];
+ try{const cap=tr.getCapabilities?tr.getCapabilities():{};if(cap.zoom)await tr.applyConstraints({advanced:[{zoom:cap.zoom.min}]})}catch(e){}
+ const set=tr.getSettings?tr.getSettings():{};mirror=set.facingMode?set.facingMode!=='environment':!/back|traseira|rear|environment/i.test(tr.label);
+ camId=set.deviceId||null;try{camId&&localStorage.setItem('tp_cam',camId)}catch(e){}
+ vid.srcObject=stream;await vid.play();
+ $('bCam').hidden=false;$('camInfo').textContent=`${tr.label||'Câmera'} · ${set.width||vid.videoWidth}×${set.height||vid.videoHeight}`}
 $('bLive').onclick=async()=>{unlockAudio();
- try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:720},height:{ideal:1280}},audio:false})}
+ try{await openCam(camId)}
  catch(e){st('Este visualizador não libera a câmera ao vivo. Use "Gravar série" (grava com a câmera frontal e analisa em seguida) ou abra a versão hospedada fora do Claude.');return}
- vid.srcObject=stream;await vid.play();mode='live';mirror=true;startRun();st('Ao vivo. Comece o exercício: a série se encerra sozinha depois de ~9 s parado em cima.')};
+ mode='live';startRun();$('bCam').hidden=false;st('Ao vivo. Comece o exercício: a série se encerra sozinha depois de ~9 s parado em cima.')};
+$('bCam').onclick=async()=>{try{const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');if(ds.length<2){$('camInfo').textContent='Só uma câmera disponível neste navegador.';return}
+ const i=ds.findIndex(d=>d.deviceId===camId);await openCam(ds[(i+1)%ds.length].deviceId)}catch(e){$('camInfo').textContent='Não consegui trocar de câmera.'}};
 $('bRec').onclick=()=>{unlockAudio();$('fVid').click()};
 $('fVid').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
  stopStream();vid.srcObject=null;vid.src=URL.createObjectURL(f);vid.playbackRate=1;mode='file';mirror=true;
@@ -326,11 +404,16 @@ $('fVid').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)r
  startRun();st('Analisando o vídeo gravado…')};
 $('bStop').onclick=()=>finishSet();
 function startRun(){resetSet();$('idle').hidden=true;running=true;$('bStop').hidden=false;requestAnimationFrame(tick)}
-function stopStream(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+function stopStream(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('bCam').hidden=true}
 
 async function finishSet(){
  if(!running)return;running=false;$('bStop').hidden=true;
  if(mode==='live'){stopStream()}else vid.pause();
+ if(teach){const c=learn(series,teach.n);teach=null;$('teachBox').hidden=true;
+  if(!c){st('Não consegui aprender: faça pelo menos 3 repetições completas, com a articulação que trabalha bem visível.');return}
+  custom.push(c);saveCustom();auto=false;loadCustom();setEx(c.id,true);
+  say('Aprendido: '+c.n);st(`Aprendi "${c.n}": movimento principal no ${JN[c.j]}, câmera ${c.front?'de frente':'de lado'}. Nas próximas séries ele é reconhecido sozinho no modo Automático.`)}
+ if(EX[exKey]&&(exKey==='vsquat'||exKey==='squat')){squatPref=exKey;try{localStorage.setItem('tp_squat',exKey)}catch(e){}}
  const a=analyze(series,exKey);
  if(!a.reps.length){st('Série encerrada sem repetições contadas. Confira o enquadramento: quadril, joelho e tornozelo precisam aparecer de lado.');return}
  say(`Série encerrada. ${a.reps.length} repetições.`);
@@ -364,7 +447,7 @@ Formato: {"exercicio":"vsquat|squat|legpress|ext|terra|desconhecido","anilhas_po
 Se não conseguir ver anilhas, use total_kg null e explique no motivo.`;
  try{const r=await sample.json(prompt,{images:[blob],modelTier:'default'});
   if(r&&typeof r==='object'){
-   if(r.exercicio&&EX[r.exercicio]&&r.exercicio!==exKey&&src==='quadro do vídeo')setEx(r.exercicio);
+   if(auto&&!EX[exKey].custom&&r.exercicio&&BUILTIN.includes(r.exercicio)&&r.exercicio!==exKey&&src==='quadro do vídeo'){autoLocked=true;setEx(r.exercicio)}
    if(r.total_kg!=null&&isFinite(+r.total_kg))load.total=+r.total_kg;
    const pl=Array.isArray(r.anilhas_por_lado)?r.anilhas_por_lado.map(p=>`${p.qtd}× ${fmt(p.kg)} kg`).join(' + '):'';
    const base=r.pino_placa_kg!=null?`pino na placa ${fmt(r.pino_placa_kg)} kg${r.extras_kg?` + extras ${fmt(r.extras_kg)} kg`:''}`:`${pl?pl+' por lado':'anilhas não identificadas'}${r.estrutura_kg?` + estrutura ${fmt(r.estrutura_kg)} kg`:''}`;
@@ -390,7 +473,17 @@ $('bAsk').onclick=async()=>{if(!sample){$('coach').textContent='A análise pelo 
   {onText:({text})=>{$('coach').textContent=text},modelTier:'default'})}
  catch(e){$('coach').textContent='Não consegui pedir a análise agora ('+(e&&e.code||'erro')+').'}};
 
-hist=lsGet();renderHist();setEx('vsquat');
+$('bTeach').onclick=()=>{$('teachBox').hidden=!$('teachBox').hidden;if(!$('teachBox').hidden)$('tName').focus()};
+const startTeach=how=>{teach={n:$('tName').value.trim().slice(0,40)};auto=false;
+ if(how==='live')$('bLive').click();else $('bRec').click();
+ st('Aprendendo: faça 3 a 5 repetições completas e devagar. '+(how==='live'?'Termino sozinho quando tiver aprendido.':''))};
+$('tLive').onclick=()=>startTeach('live');$('tRec').onclick=()=>startTeach('rec');$('tCancel').onclick=()=>{teach=null;$('teachBox').hidden=true};
+function renderCustom(){const el=$('custList');if(!el)return;
+ el.innerHTML=custom.length?custom.map(c=>`<li><b>${esc(c.n)}</b><span class="note"> · ${esc(JN[c.j]||c.j)} · câmera ${c.front?'de frente':'de lado'} · ${c.swap?'1ª fase concêntrica':'1ª fase excêntrica'}</span><div class="row"><button data-sw="${esc(c.id)}">Inverter fases</button><button data-del="${esc(c.id)}">Apagar</button></div></li>`).join(''):'<li class="note">Nenhum ainda. Use "Ensinar exercício" para um aparelho que o app não conhece.</li>'}
+$('custList').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.sw){const c=custom.find(x=>x.id===b.dataset.sw);c.swap=!c.swap;saveCustom();loadCustom();refresh(true)}
+ if(b.dataset.del){if(b.textContent!=='Confirmar'){b.textContent='Confirmar';return}custom=custom.filter(x=>x.id!==b.dataset.del);saveCustom();if(!EX[exKey]||exKey===b.dataset.del){exKey='vsquat'}loadCustom()}};
+hist=lsGet();renderHist();loadCustom();setEx('vsquat');$('exName').textContent='Automático';
 
 // ---------- inicialização ----------
 (async()=>{try{
@@ -407,7 +500,8 @@ function hookClaude(n){if(!(window.claude&&window.claude.use)){if(n<40)setTimeou
  claude.use('sample').then(s=>{sample=s}).catch(()=>{});
  Promise.all([claude.use('db'),claude.use('user')]).then(async([d,u])=>{if(!d||!u)return;db=d;
   try{uid=await u.id();const snap=await db.collection(`data/users/${uid}`).orderBy('ts','desc').limit(100).get();
-   const remote=snap.docs.map(x=>x.data());const seen=new Set(remote.map(r=>r.ts));
+   try{const cs=await db.doc(`data/users/${uid}/_custom`).get();if(cs.exists&&Array.isArray(cs.data().list)&&cs.data().list.length>=custom.length){custom=cs.data().list.map(x=>({...x}));loadCustom()}}catch(e){}
+   const remote=snap.docs.map(x=>x.data()).filter(r=>r.ts);const seen=new Set(remote.map(r=>r.ts));
    hist=[...remote,...hist.filter(h=>!seen.has(h.ts))].sort((a,b)=>b.ts-a.ts);renderHist();$('histNote').textContent='Histórico sincronizado com sua conta.'}
   catch(e){}}).catch(()=>{});
 }
